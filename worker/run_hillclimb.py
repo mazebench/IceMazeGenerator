@@ -17,8 +17,8 @@ except ImportError:
     from pretty_print import print_human_readable
     from results_storage import append_result_by_generated_diameter
 
-MIN_RESULT = 30
-PLAYERS = 2
+MIN_RESULT = 13
+PLAYERS = 1
 WIDTH, HEIGHT = 8, 8
 MAX_WALLS = -1
 SERIES = 1_000_000
