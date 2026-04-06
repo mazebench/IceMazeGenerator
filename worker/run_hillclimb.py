@@ -17,11 +17,11 @@ except ImportError:
     from pretty_print import print_human_readable
     from results_storage import append_result_by_generated_diameter
 
-MIN_RESULT = 27
-WIDTH, HEIGHT = 6, 6
+MIN_RESULT = 35
+WIDTH, HEIGHT = 8, 8
 MAX_WALLS = -1
 SERIES = 1_000_000
-MAX_CHANGES = 3
+MAX_CHANGES = 2
 MAX_THREADS = 1
 WORKER_DIR = Path(__file__).resolve().parent
 REPO_ROOT = WORKER_DIR.parent

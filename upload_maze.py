@@ -162,6 +162,7 @@ def prepare_upload_payload(maze_json: dict[str, Any]) -> dict[str, Any]:
 def build_path(maze_json: dict[str, Any]) -> str:
     return (
         f"results/players_{int(maze_json['players'])}"
+        f"/size_{int(maze_json['width'])}_{int(maze_json['height'])}"
         f"/walls_{int(maze_json['walls'])}"
         f"/difficulty_{int(maze_json['difficulty'])}"
         f"/{maze_json['game_id']}.json"
