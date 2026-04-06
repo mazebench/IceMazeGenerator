@@ -21,13 +21,13 @@ def print_human_readable(
     print(f"diameter: {result['diameter']}")
     print(f"open cells: {result['open_cells']}")
     print(f"states: {result['states']}")
-    print(f"max walls: {result.get('max_walls', result.get('max_interior_walls'))}")
-    print(f"accepted toggles: {result['iterations']}")
-    if "max_threads" in result:
-        print(f"max threads: {result['max_threads']}")
-    if "threads_used" in result:
-        print(f"threads used: {result['threads_used']}")
-    print(f"neighborhoods examined: {result['neighborhoods_examined']}")
+    # print(f"max walls: {result.get('max_walls', result.get('max_interior_walls'))}")
+    # print(f"accepted toggles: {result['iterations']}")
+    # if "max_threads" in result:
+        # print(f"max threads: {result['max_threads']}")
+    # if "threads_used" in result:
+        # print(f"threads used: {result['threads_used']}")
+    # print(f"neighborhoods examined: {result['neighborhoods_examined']}")
     print(f"threes: {result['threes_along_diameter']}")
 
     start = result.get("start")
@@ -44,14 +44,14 @@ def print_human_readable(
         print("end:   null")
 
     path = result.get("path", "")
-    print(f"one shortest diameter path ({len(path)} moves): {path}")
-    print("annotated board (# wall, . ice, a start, e end, b both):")
+    print(f"shortest path: {path}")
+    print("annotated board:")
     print(result.get("annotated_board_text", ""))
 
-    print(
-        f"evaluations: {result['evaluations']} "
-        f"(unique: {result['unique_evaluations']}, cache hits: {result['cache_hits']})"
-    )
+    # print(
+    #     f"evaluations: {result['evaluations']} "
+    #     f"(unique: {result['unique_evaluations']}, cache hits: {result['cache_hits']})"
+    # )
 
     if save_status == "saved":
         print(f"saved to: {saved_path}")

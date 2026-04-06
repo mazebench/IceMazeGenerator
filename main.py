@@ -109,6 +109,21 @@ def main() -> None:
     failures = 0
     for index, outcome in enumerate(upload_candidates, start=1):
         result = outcome["result"]
+        print(result)
+        result = {
+            "seed": result["seed"],
+            "width": result["width"],
+            "height": result["height"],
+            "diameter": result["diameter"],
+            "threes_along_diameter": result["threes_along_diameter"],
+            "open_cells": result["open_cells"],
+            "states": result["states"],
+            "start": result["start"],
+            "end": result["end"],
+            "path": result["path"],
+            "annotated_board": result["annotated_board"]
+        }
+
         try:
             game_id, uploaded_path = upload_maze_with_retry(result)
             print(f"Upload {index}/{len(upload_candidates)}: uploaded {uploaded_path} (game_id={game_id})")

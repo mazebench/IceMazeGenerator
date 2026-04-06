@@ -17,11 +17,11 @@ except ImportError:
     from pretty_print import print_human_readable
     from results_storage import append_result_by_generated_diameter
 
-MIN_RESULT = 35
+MIN_RESULT = 10
 WIDTH, HEIGHT = 8, 8
 MAX_WALLS = -1
 SERIES = 1_000_000
-MAX_CHANGES = 2
+MAX_CHANGES = 1
 MAX_THREADS = 1
 WORKER_DIR = Path(__file__).resolve().parent
 REPO_ROOT = WORKER_DIR.parent
@@ -29,6 +29,7 @@ DEFAULT_SOURCE = WORKER_DIR / "hillclimb.cpp"
 DEFAULT_BINARY = WORKER_DIR / "hillclimb"
 DEFAULT_RESULTS_DIR = REPO_ROOT / "results"
 
+SAVE_LOCALLY = False
 
 def add_difficulty_metrics(result: dict[str, Any]) -> dict[str, Any]:
     options_along_diameter = result.get("options_along_diameter")
@@ -150,13 +151,14 @@ def run_hillclimb_series(
         save_status = "not_saved"
         saved_path: Optional[Path] = None
         if resolved_results_dir is not None:
-            save_status, saved_path = append_result_by_generated_diameter(
-                result=result,
-                results_dir=resolved_results_dir,
-                width=width,
-                height=height,
-                min_result=min_result,
-            )
+            if SAVE_LOCALLY:
+                save_status, saved_path = append_result_by_generated_diameter(
+                    result=result,
+                    results_dir=resolved_results_dir,
+                    width=width,
+                    height=height,
+                    min_result=min_result,
+                )
         elif result["threes_along_diameter"] < min_result:
             save_status = "below_min"
 
