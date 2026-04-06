@@ -1,2 +1,4 @@
 **/.DS_STORE
 venv
+unchecked_results/
+unchecked_results_invalid/

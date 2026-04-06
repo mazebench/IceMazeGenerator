@@ -2,9 +2,16 @@
 from __future__ import annotations
 
 import argparse
+import subprocess
+import sys
 from pathlib import Path
 
-from upload_maze import DuplicateMazeError, check_repo_access, upload_maze_with_retry
+from unchecked_results import (
+    DEFAULT_INVALID_UNCHECKED_RESULTS_DIR,
+    DEFAULT_UNCHECKED_RESULTS_DIR,
+    enqueue_unchecked_maze,
+    upload_queue_loop,
+)
 from worker.run_hillclimb import (
     DEFAULT_BINARY,
     DEFAULT_RESULTS_DIR,
@@ -28,12 +35,47 @@ def should_upload(outcome: dict, min_result: int) -> bool:
     return False
 
 
+def start_uploader_subprocess(args: argparse.Namespace) -> subprocess.Popen[str]:
+    cmd = [
+        sys.executable,
+        "-u",
+        str(Path(__file__).resolve()),
+        "--mode",
+        "upload-queue",
+        "--unchecked-dir",
+        str(args.unchecked_dir),
+        "--invalid-unchecked-dir",
+        str(args.invalid_unchecked_dir),
+        "--upload-poll-seconds",
+        str(args.upload_poll_seconds),
+    ]
+    return subprocess.Popen(cmd, cwd=str(Path(__file__).resolve().parent))
+
+
+def stop_uploader_subprocess(uploader_proc: subprocess.Popen[str] | None) -> None:
+    if uploader_proc is None or uploader_proc.poll() is not None:
+        return
+
+    uploader_proc.terminate()
+    try:
+        uploader_proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        uploader_proc.kill()
+        uploader_proc.wait(timeout=5)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Run the hill-climb maze generator and upload each qualifying result "
-            "to the IceMazeDatabase GitHub repository."
+            "Run the hill-climb maze generator, queue qualifying results in "
+            "unchecked_results, and upload them from a separate worker."
         )
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("both", "generate", "upload-queue"),
+        default="both",
+        help="Run the generator, the queue uploader, or both together.",
     )
     parser.add_argument(
         "--count",
@@ -87,7 +129,25 @@ def main() -> None:
         "--min-result",
         type=int,
         default=MIN_RESULT,
-        help="Minimum difficulty required before a result is saved and uploaded.",
+        help="Minimum difficulty required before a result is queued for upload.",
+    )
+    parser.add_argument(
+        "--unchecked-dir",
+        type=Path,
+        default=DEFAULT_UNCHECKED_RESULTS_DIR,
+        help="Directory used as the on-disk queue for unchecked maze JSON files.",
+    )
+    parser.add_argument(
+        "--invalid-unchecked-dir",
+        type=Path,
+        default=DEFAULT_INVALID_UNCHECKED_RESULTS_DIR,
+        help="Directory where invalid queued JSON files are quarantined.",
+    )
+    parser.add_argument(
+        "--upload-poll-seconds",
+        type=float,
+        default=1.0,
+        help="How long the uploader waits before checking the queue again when idle.",
     )
     args = parser.parse_args()
 
@@ -95,11 +155,29 @@ def main() -> None:
         raise SystemExit("--count must be at least 1.")
     if args.players < 1:
         raise SystemExit("--players must be at least 1.")
+    if args.upload_poll_seconds <= 0:
+        raise SystemExit("--upload-poll-seconds must be greater than 0.")
+
+    if args.mode == "upload-queue":
+        try:
+            upload_queue_loop(
+                unchecked_results_dir=args.unchecked_dir,
+                invalid_unchecked_results_dir=args.invalid_unchecked_dir,
+                poll_seconds=args.upload_poll_seconds,
+            )
+        except KeyboardInterrupt:
+            print("\nStopped uploader loop.")
+        return
 
     generated = 0
-    attempted_uploads = 0
-    failures = 0
-    repo_checked = False
+    queued = 0
+    already_queued = 0
+    interrupted = False
+    uploader_proc: subprocess.Popen[str] | None = None
+
+    if args.mode == "both":
+        uploader_proc = start_uploader_subprocess(args)
+        print(f"Started uploader process (pid={uploader_proc.pid}).")
 
     try:
         for outcome in iter_hillclimb_runs(
@@ -121,30 +199,47 @@ def main() -> None:
             if not should_upload(outcome, args.min_result):
                 continue
 
-            if not repo_checked:
-                check_repo_access()
-                repo_checked = True
+            if uploader_proc is not None and uploader_proc.poll() is not None:
+                print("Uploader process exited unexpectedly. Restarting it.")
+                uploader_proc = start_uploader_subprocess(args)
+                print(f"Started uploader process (pid={uploader_proc.pid}).")
 
-            attempted_uploads += 1
-            result = outcome["result"]
+            queue_status, queue_path, payload = enqueue_unchecked_maze(
+                outcome["result"],
+                unchecked_results_dir=args.unchecked_dir,
+            )
 
             try:
-                game_id, uploaded_path = upload_maze_with_retry(result)
-                print(f"Upload {attempted_uploads}: uploaded {uploaded_path} (game_id={game_id})")
-            except DuplicateMazeError as exc:
-                print(f"Upload {attempted_uploads}: duplicate {exc.path} (game_id={exc.game_id})")
-            except Exception as exc:
-                failures += 1
-                print(f"Upload {attempted_uploads}: failed for seed {result['seed']}: {exc}")
+                relative_queue_path = queue_path.relative_to(args.unchecked_dir.resolve())
+            except ValueError:
+                relative_queue_path = queue_path
+
+            if queue_status == "queued":
+                queued += 1
+                print(
+                    f"Queued {relative_queue_path} "
+                    f"(game_id={payload['game_id']}, players={payload['players']})"
+                )
+            else:
+                already_queued += 1
+                print(
+                    f"Already queued {relative_queue_path} "
+                    f"(game_id={payload['game_id']}, players={payload['players']})"
+                )
     except KeyboardInterrupt:
+        interrupted = True
         print(
             f"\nStopped after generating {generated} maze(s) "
-            f"and attempting {attempted_uploads} upload(s)."
+            f"and queueing {queued} new maze(s)."
         )
-        return
+    finally:
+        stop_uploader_subprocess(uploader_proc)
 
-    if failures:
-        raise SystemExit(1)
+    if not interrupted:
+        print(
+            f"Finished after generating {generated} maze(s), "
+            f"queueing {queued} new maze(s), and skipping {already_queued} already queued maze(s)."
+        )
 
 
 if __name__ == "__main__":
