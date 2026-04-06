@@ -15,7 +15,7 @@ from worker.run_hillclimb import (
     MAX_WALLS,
     MIN_RESULT,
     WIDTH,
-    run_hillclimb_series,
+    iter_hillclimb_runs,
 )
 
 
@@ -34,7 +34,12 @@ def main() -> None:
             "to the IceMazeDatabase GitHub repository."
         )
     )
-    parser.add_argument("--count", type=int, default=1, help="Number of independent hill-climb runs.")
+    parser.add_argument(
+        "--count",
+        type=int,
+        default=None,
+        help="Total number of mazes to generate. Omit to keep running until interrupted.",
+    )
     parser.add_argument("--width", type=int, default=WIDTH, help="Playable board width.")
     parser.add_argument("--height", type=int, default=HEIGHT, help="Playable board height.")
     parser.add_argument("--wall-prob", type=float, default=0.05, help="Initial wall probability.")
@@ -84,54 +89,54 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    outcomes = run_hillclimb_series(
-        count=args.count,
-        width=args.width,
-        height=args.height,
-        wall_prob=args.wall_prob,
-        max_walls=args.max_walls,
-        max_changes=args.max_changes,
-        max_threads=args.max_threads,
-        source=args.source,
-        binary=args.binary,
-        results_dir=args.results_dir,
-        min_result=args.min_result,
-        emit_progress=True,
-    )
+    if args.count is not None and args.count < 1:
+        raise SystemExit("--count must be at least 1.")
 
-    upload_candidates = [outcome for outcome in outcomes if should_upload(outcome, args.min_result)]
-    if not upload_candidates:
-        print("No qualifying mazes to upload.")
-        return
-
-    check_repo_access()
-
+    generated = 0
+    attempted_uploads = 0
     failures = 0
-    for index, outcome in enumerate(upload_candidates, start=1):
-        result = outcome["result"]
-        print(result)
-        result = {
-            "seed": result["seed"],
-            "width": result["width"],
-            "height": result["height"],
-            "diameter": result["diameter"],
-            "threes_along_diameter": result["threes_along_diameter"],
-            "open_cells": result["open_cells"],
-            "states": result["states"],
-            "start": result["start"],
-            "end": result["end"],
-            "path": result["path"],
-            "annotated_board": result["annotated_board"]
-        }
+    repo_checked = False
 
-        try:
-            game_id, uploaded_path = upload_maze_with_retry(result)
-            print(f"Upload {index}/{len(upload_candidates)}: uploaded {uploaded_path} (game_id={game_id})")
-        except DuplicateMazeError as exc:
-            print(f"Upload {index}/{len(upload_candidates)}: duplicate {exc.path} (game_id={exc.game_id})")
-        except Exception as exc:
-            failures += 1
-            print(f"Upload {index}/{len(upload_candidates)}: failed for seed {result['seed']}: {exc}")
+    try:
+        for outcome in iter_hillclimb_runs(
+            count=args.count,
+            width=args.width,
+            height=args.height,
+            wall_prob=args.wall_prob,
+            max_walls=args.max_walls,
+            max_changes=args.max_changes,
+            max_threads=args.max_threads,
+            source=args.source,
+            binary=args.binary,
+            results_dir=args.results_dir,
+            min_result=args.min_result,
+            emit_progress=True,
+        ):
+            generated += 1
+            if not should_upload(outcome, args.min_result):
+                continue
+
+            if not repo_checked:
+                check_repo_access()
+                repo_checked = True
+
+            attempted_uploads += 1
+            result = outcome["result"]
+
+            try:
+                game_id, uploaded_path = upload_maze_with_retry(result)
+                print(f"Upload {attempted_uploads}: uploaded {uploaded_path} (game_id={game_id})")
+            except DuplicateMazeError as exc:
+                print(f"Upload {attempted_uploads}: duplicate {exc.path} (game_id={exc.game_id})")
+            except Exception as exc:
+                failures += 1
+                print(f"Upload {attempted_uploads}: failed for seed {result['seed']}: {exc}")
+    except KeyboardInterrupt:
+        print(
+            f"\nStopped after generating {generated} maze(s) "
+            f"and attempting {attempted_uploads} upload(s)."
+        )
+        return
 
     if failures:
         raise SystemExit(1)

@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 def print_human_readable(
     index: int,
-    total: int,
+    total: Optional[int],
     result: dict[str, Any],
     save_status: str,
     saved_path: Optional[Path],
@@ -15,7 +15,10 @@ def print_human_readable(
     if result["threes_along_diameter"] < min_result:
         return
 
-    print(f"Run {index}/{total}")
+    if total is None:
+        print(f"Run {index}")
+    else:
+        print(f"Run {index}/{total}")
     print(f"date: {result['date']}")
     print(f"seed: {result['seed']}")
     print(f"diameter: {result['diameter']}")

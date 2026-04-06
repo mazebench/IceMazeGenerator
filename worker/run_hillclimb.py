@@ -8,7 +8,7 @@ import secrets
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 try:
     from .pretty_print import print_human_readable
@@ -17,12 +17,12 @@ except ImportError:
     from pretty_print import print_human_readable
     from results_storage import append_result_by_generated_diameter
 
-MIN_RESULT = 10
+MIN_RESULT = 30
 WIDTH, HEIGHT = 8, 8
 MAX_WALLS = -1
 SERIES = 1_000_000
 MAX_CHANGES = 1
-MAX_THREADS = 1
+MAX_THREADS = 2
 WORKER_DIR = Path(__file__).resolve().parent
 REPO_ROOT = WORKER_DIR.parent
 DEFAULT_SOURCE = WORKER_DIR / "hillclimb.cpp"
@@ -126,15 +126,47 @@ def run_hillclimb_series(
     min_result: int = MIN_RESULT,
     emit_progress: bool = True,
 ) -> list[dict[str, Any]]:
+    return list(
+        iter_hillclimb_runs(
+            count=count,
+            width=width,
+            height=height,
+            wall_prob=wall_prob,
+            max_walls=max_walls,
+            max_changes=max_changes,
+            max_threads=max_threads,
+            source=source,
+            binary=binary,
+            results_dir=results_dir,
+            min_result=min_result,
+            emit_progress=emit_progress,
+        )
+    )
+
+
+def iter_hillclimb_runs(
+    count: Optional[int],
+    width: int = WIDTH,
+    height: int = HEIGHT,
+    wall_prob: float = 0.05,
+    max_walls: int = MAX_WALLS,
+    max_changes: int = MAX_CHANGES,
+    max_threads: int = MAX_THREADS,
+    source: Path = DEFAULT_SOURCE,
+    binary: Path = DEFAULT_BINARY,
+    results_dir: Optional[Path] = DEFAULT_RESULTS_DIR,
+    min_result: int = MIN_RESULT,
+    emit_progress: bool = True,
+) -> Iterator[dict[str, Any]]:
     source = source.resolve()
     binary = binary.resolve()
     resolved_results_dir = results_dir.resolve() if results_dir is not None else None
 
     compile_if_needed(source, binary)
 
-    outcomes: list[dict[str, Any]] = []
-
-    for run_index in range(1, count + 1):
+    run_index = 0
+    while count is None or run_index < count:
+        run_index += 1
         seed = generate_new_seed()
 
         result = run_one(
@@ -172,15 +204,11 @@ def run_hillclimb_series(
                 min_result=min_result,
             )
 
-        outcomes.append(
-            {
-                "result": result,
-                "save_status": save_status,
-                "saved_path": saved_path,
-            }
-        )
-
-    return outcomes
+        yield {
+            "result": result,
+            "save_status": save_status,
+            "saved_path": saved_path,
+        }
 
 
 def main() -> None:
@@ -192,7 +220,12 @@ def main() -> None:
             "as implicit walls, so no padded border is added."
         )
     )
-    parser.add_argument("--count", type=int, default=SERIES, help="Number of independent hill-climb runs.")
+    parser.add_argument(
+        "--count",
+        type=int,
+        default=None,
+        help="Total number of independent hill-climb runs. Omit to run until interrupted.",
+    )
     parser.add_argument("--width", type=int, default=WIDTH, help="Playable board width.")
     parser.add_argument("--height", type=int, default=HEIGHT, help="Playable board height.")
     parser.add_argument("--wall-prob", type=float, default=0.05, help="Initial wall probability.")
@@ -221,20 +254,27 @@ def main() -> None:
     parser.add_argument("--results-dir", type=Path, default=DEFAULT_RESULTS_DIR, help="Directory containing results files.")
     args = parser.parse_args()
 
-    run_hillclimb_series(
-        count=args.count,
-        width=args.width,
-        height=args.height,
-        wall_prob=args.wall_prob,
-        max_walls=args.max_walls,
-        max_changes=args.max_changes,
-        max_threads=args.max_threads,
-        source=args.source,
-        binary=args.binary,
-        results_dir=args.results_dir,
-        min_result=MIN_RESULT,
-        emit_progress=True,
-    )
+    if args.count is not None and args.count < 1:
+        raise SystemExit("--count must be at least 1.")
+
+    try:
+        for _ in iter_hillclimb_runs(
+            count=args.count,
+            width=args.width,
+            height=args.height,
+            wall_prob=args.wall_prob,
+            max_walls=args.max_walls,
+            max_changes=args.max_changes,
+            max_threads=args.max_threads,
+            source=args.source,
+            binary=args.binary,
+            results_dir=args.results_dir,
+            min_result=MIN_RESULT,
+            emit_progress=True,
+        ):
+            pass
+    except KeyboardInterrupt:
+        print("\nStopped hill-climb loop.")
 
 
 if __name__ == "__main__":

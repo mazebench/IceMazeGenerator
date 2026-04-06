@@ -13,7 +13,7 @@ load_dotenv()
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
 
 OWNER = "mazebench"
-REPO = "IceMazeDatabase"
+REPO = "PuzzleDatabase"
 BRANCH = "main"
 _DEBUG = False
 API_ROOT = f"https://api.github.com/repos/{OWNER}/{REPO}/contents"
@@ -161,7 +161,7 @@ def prepare_upload_payload(maze_json: dict[str, Any]) -> dict[str, Any]:
 
 def build_path(maze_json: dict[str, Any]) -> str:
     return (
-        f"results/players_{int(maze_json['players'])}"
+        f"games/ice_maze/players_{int(maze_json['players'])}"
         f"/size_{int(maze_json['width'])}_{int(maze_json['height'])}"
         f"/walls_{int(maze_json['walls'])}"
         f"/difficulty_{int(maze_json['difficulty'])}"
