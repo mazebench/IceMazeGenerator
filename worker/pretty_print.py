@@ -4,6 +4,12 @@ from pathlib import Path
 from typing import Any, Optional
 
 
+def format_positions(positions: Optional[list[list[int]]]) -> str:
+    if not positions:
+        return "null"
+    return "[" + ", ".join(f"({row},{col})" for row, col in positions) + "]"
+
+
 def print_human_readable(
     index: int,
     total: Optional[int],
@@ -21,6 +27,7 @@ def print_human_readable(
         print(f"Run {index}/{total}")
     print(f"date: {result['date']}")
     print(f"seed: {result['seed']}")
+    print(f"players: {result.get('players', 2)}")
     print(f"diameter: {result['diameter']}")
     print(f"open cells: {result['open_cells']}")
     print(f"states: {result['states']}")
@@ -36,15 +43,8 @@ def print_human_readable(
     start = result.get("start")
     end = result.get("end")
 
-    if start:
-        print(f"start: ({start[0][0]},{start[0][1]}) and ({start[1][0]},{start[1][1]})")
-    else:
-        print("start: null")
-
-    if end:
-        print(f"end:   ({end[0][0]},{end[0][1]}) and ({end[1][0]},{end[1][1]})")
-    else:
-        print("end:   null")
+    print(f"start: {format_positions(start)}")
+    print(f"end:   {format_positions(end)}")
 
     path = result.get("path", "")
     print(f"shortest path: {path}")

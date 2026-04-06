@@ -18,11 +18,12 @@ except ImportError:
     from results_storage import append_result_by_generated_diameter
 
 MIN_RESULT = 30
+PLAYERS = 2
 WIDTH, HEIGHT = 8, 8
 MAX_WALLS = -1
 SERIES = 1_000_000
 MAX_CHANGES = 1
-MAX_THREADS = 2
+MAX_THREADS = 5
 WORKER_DIR = Path(__file__).resolve().parent
 REPO_ROOT = WORKER_DIR.parent
 DEFAULT_SOURCE = WORKER_DIR / "hillclimb.cpp"
@@ -75,6 +76,7 @@ def run_one(
     binary: Path,
     width: int,
     height: int,
+    players: int,
     wall_prob: float,
     seed: int,
     max_walls: int,
@@ -91,6 +93,7 @@ def run_one(
         str(max_walls),
         str(max_changes),
         str(max_threads),
+        str(players),
     ]
 
     proc = subprocess.run(cmd, check=True, capture_output=True, text=True)
@@ -105,6 +108,7 @@ def run_one(
     result["date"] = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     result["width"] = width
     result["height"] = height
+    result["players"] = players
     result["max_walls"] = max_walls
     result["max_changes"] = max_changes
     result["max_threads"] = max_threads
@@ -113,7 +117,8 @@ def run_one(
 
 
 def run_hillclimb_series(
-    count: int = SERIES,
+    count: Optional[int] = SERIES,
+    players: int = PLAYERS,
     width: int = WIDTH,
     height: int = HEIGHT,
     wall_prob: float = 0.05,
@@ -129,6 +134,7 @@ def run_hillclimb_series(
     return list(
         iter_hillclimb_runs(
             count=count,
+            players=players,
             width=width,
             height=height,
             wall_prob=wall_prob,
@@ -146,6 +152,7 @@ def run_hillclimb_series(
 
 def iter_hillclimb_runs(
     count: Optional[int],
+    players: int = PLAYERS,
     width: int = WIDTH,
     height: int = HEIGHT,
     wall_prob: float = 0.05,
@@ -173,6 +180,7 @@ def iter_hillclimb_runs(
             binary,
             width,
             height,
+            players,
             wall_prob,
             seed,
             max_walls,
@@ -187,6 +195,7 @@ def iter_hillclimb_runs(
                 save_status, saved_path = append_result_by_generated_diameter(
                     result=result,
                     results_dir=resolved_results_dir,
+                    players=players,
                     width=width,
                     height=height,
                     min_result=min_result,
@@ -226,6 +235,7 @@ def main() -> None:
         default=None,
         help="Total number of independent hill-climb runs. Omit to run until interrupted.",
     )
+    parser.add_argument("--players", type=int, default=PLAYERS, help="Number of synchronized players in the maze.")
     parser.add_argument("--width", type=int, default=WIDTH, help="Playable board width.")
     parser.add_argument("--height", type=int, default=HEIGHT, help="Playable board height.")
     parser.add_argument("--wall-prob", type=float, default=0.05, help="Initial wall probability.")
@@ -256,10 +266,13 @@ def main() -> None:
 
     if args.count is not None and args.count < 1:
         raise SystemExit("--count must be at least 1.")
+    if args.players < 1:
+        raise SystemExit("--players must be at least 1.")
 
     try:
         for _ in iter_hillclimb_runs(
             count=args.count,
+            players=args.players,
             width=args.width,
             height=args.height,
             wall_prob=args.wall_prob,

@@ -14,6 +14,7 @@ from worker.run_hillclimb import (
     MAX_THREADS,
     MAX_WALLS,
     MIN_RESULT,
+    PLAYERS,
     WIDTH,
     iter_hillclimb_runs,
 )
@@ -40,6 +41,7 @@ def main() -> None:
         default=None,
         help="Total number of mazes to generate. Omit to keep running until interrupted.",
     )
+    parser.add_argument("--players", type=int, default=PLAYERS, help="Number of synchronized players in the maze.")
     parser.add_argument("--width", type=int, default=WIDTH, help="Playable board width.")
     parser.add_argument("--height", type=int, default=HEIGHT, help="Playable board height.")
     parser.add_argument("--wall-prob", type=float, default=0.05, help="Initial wall probability.")
@@ -91,6 +93,8 @@ def main() -> None:
 
     if args.count is not None and args.count < 1:
         raise SystemExit("--count must be at least 1.")
+    if args.players < 1:
+        raise SystemExit("--players must be at least 1.")
 
     generated = 0
     attempted_uploads = 0
@@ -100,6 +104,7 @@ def main() -> None:
     try:
         for outcome in iter_hillclimb_runs(
             count=args.count,
+            players=args.players,
             width=args.width,
             height=args.height,
             wall_prob=args.wall_prob,

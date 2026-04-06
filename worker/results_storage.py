@@ -29,13 +29,14 @@ def atomic_write_json(path: Path, data: list[dict[str, Any]]) -> None:
     tmp.replace(path)
 
 
-def results_path_for(base_dir: Path, width: int, height: int, threes: int, walls: int) -> Path:
-    return base_dir / f"{width}_{height}" / f"walls_{walls}" / f"difficulty_{threes}.json"
+def results_path_for(base_dir: Path, players: int, width: int, height: int, threes: int, walls: int) -> Path:
+    return base_dir / f"player_{players}" / f"{width}_{height}" / f"walls_{walls}" / f"difficulty_{threes}.json"
 
 
 def append_result_by_generated_diameter(
     result: dict[str, Any],
     results_dir: Path,
+    players: int,
     width: int,
     height: int,
     min_result: int,
@@ -56,6 +57,7 @@ def append_result_by_generated_diameter(
     del result["options_along_diameter"]
 
     result = {
+        "players": result.get("players", players),
         "width": result["width"],
         "height": result["height"],
         "diameter": result["diameter"],
@@ -74,7 +76,7 @@ def append_result_by_generated_diameter(
         return ("below_min", None)
 
     walls = result["width"] * result["height"] - result["open_cells"]
-    path = results_path_for(results_dir, width, height, result["threes_along_diameter"], walls)
+    path = results_path_for(results_dir, players, width, height, result["threes_along_diameter"], walls)
     results = load_results(path)
 
     if board_already_exists(result, results):

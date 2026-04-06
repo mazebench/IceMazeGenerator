@@ -1,9 +1,11 @@
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -13,24 +15,40 @@ namespace ice_evo {
 
 enum Dir : uint8_t { UP = 0, DOWN = 1, LEFT = 2, RIGHT = 3 };
 static constexpr char DIR_CHAR[4] = {'U', 'D', 'L', 'R'};
+static constexpr uint64_t MAX_EXACT_STATE_COUNT = 50000;
 
 struct Coord {
     int r = 0;
     int c = 0;
 };
 
+using StateMask = uint64_t;
+
+inline StateMask state_bit_for(int idx) {
+    return StateMask{1} << idx;
+}
+
+vector<Coord> coords_from_state_mask(const vector<Coord>& cells, StateMask mask) {
+    vector<Coord> coords;
+    while (mask != 0) {
+        const int cell_idx = std::countr_zero(mask);
+        coords.push_back(cells[cell_idx]);
+        mask &= (mask - 1);
+    }
+    return coords;
+}
+
 struct SolveResult {
     bool ok = false;
     int width = 0;
     int height = 0;
+    int players = 2;
     int diameter = -1;
     int num_open_cells = 0;
     int num_states = 0;
-    int best_start_state = -1;
-    int best_end_state = -1;
+    StateMask best_start_mask = 0;
+    StateMask best_end_mask = 0;
     vector<Coord> cells;
-    vector<int> state_a;
-    vector<int> state_b;
     vector<char> move_sequence;
     vector<string> board_lines;
 
@@ -50,13 +68,16 @@ struct ScoreResult {
 
 struct Solver {
     int H = 0, W = 0;
+    int player_count = 2;
     vector<string> board;
     vector<vector<int>> id_at;
     vector<Coord> cells;
     vector<int> left_stop, right_stop, up_stop, down_stop;
     vector<int> row_seg_left, row_seg_right, col_seg_up, col_seg_down;
-    vector<int> state_a, state_b;
-    vector<array<int, 4>> next2;
+    vector<int> row_segment_id, col_segment_id;
+    vector<StateMask> state_masks;
+    unordered_map<StateMask, int> state_index_by_mask;
+    vector<array<int, 4>> next_states;
     vector<uint32_t> seen;
     vector<uint32_t> dist;
     vector<int> parent;
@@ -73,14 +94,33 @@ struct Solver {
         vector<uint8_t> move_dirs;
     };
 
-    explicit Solver(vector<string> lines)
-        : H((int)lines.size()), W(lines.empty() ? 0 : (int)lines[0].size()), board(std::move(lines)) {
+    explicit Solver(vector<string> lines, int players = 2)
+        : H((int)lines.size()),
+          W(lines.empty() ? 0 : (int)lines[0].size()),
+          player_count(players),
+          board(std::move(lines)) {
         validate_board();
+        if (player_count < 1) {
+            throw runtime_error("Player count must be at least 1.");
+        }
         build_board_data();
-        if (num_open >= 2) build_state_space();
+        if (num_open >= player_count) build_state_space();
     }
 
     static bool is_wall_char(char ch) { return ch == '#'; }
+
+    static uint64_t binomial_capped(int n, int k, uint64_t cap) {
+        if (k < 0 || k > n) return 0;
+        k = min(k, n - k);
+        __int128 value = 1;
+        for (int i = 1; i <= k; ++i) {
+            value = (value * (n - k + i)) / i;
+            if (value > static_cast<__int128>(cap)) {
+                return cap + 1;
+            }
+        }
+        return static_cast<uint64_t>(value);
+    }
 
     void validate_board() const {
         if (H == 0 || W == 0) throw runtime_error("Board must have positive dimensions.");
@@ -112,7 +152,10 @@ struct Solver {
         row_seg_right.assign(num_open, -1);
         col_seg_up.assign(num_open, -1);
         col_seg_down.assign(num_open, -1);
+        row_segment_id.assign(num_open, -1);
+        col_segment_id.assign(num_open, -1);
 
+        int next_row_segment = 0;
         for (int r = 0; r < H; ++r) {
             int c = 0;
             while (c < W) {
@@ -129,10 +172,13 @@ struct Solver {
                     right_stop[id] = right_id;
                     row_seg_left[id] = l;
                     row_seg_right[id] = rr;
+                    row_segment_id[id] = next_row_segment;
                 }
+                ++next_row_segment;
             }
         }
 
+        int next_col_segment = 0;
         for (int c = 0; c < W; ++c) {
             int r = 0;
             while (r < H) {
@@ -149,88 +195,116 @@ struct Solver {
                     down_stop[id] = down_id;
                     col_seg_up[id] = u;
                     col_seg_down[id] = d;
+                    col_segment_id[id] = next_col_segment;
                 }
+                ++next_col_segment;
             }
         }
     }
 
-    inline int state_index(int a, int b) const {
-        if (a > b) std::swap(a, b);
-        const int64_t aa = a;
-        return int(aa * (2LL * num_open - aa - 1) / 2 + (b - a - 1));
+    void generate_state_masks(int next_cell, int remaining, StateMask mask) {
+        if (remaining == 0) {
+            state_index_by_mask.emplace(mask, static_cast<int>(state_masks.size()));
+            state_masks.push_back(mask);
+            return;
+        }
+
+        for (int cell = next_cell; cell <= num_open - remaining; ++cell) {
+            generate_state_masks(cell + 1, remaining - 1, mask | state_bit_for(cell));
+        }
+    }
+
+    StateMask transition_mask(StateMask state_mask, Dir dir) const {
+        vector<pair<int, int>> grouped_cells;
+        grouped_cells.reserve(player_count);
+
+        while (state_mask != 0) {
+            const int cell_idx = std::countr_zero(state_mask);
+            const int segment =
+                (dir == LEFT || dir == RIGHT) ? row_segment_id[cell_idx] : col_segment_id[cell_idx];
+            grouped_cells.push_back({segment, cell_idx});
+            state_mask &= (state_mask - 1);
+        }
+
+        sort(grouped_cells.begin(), grouped_cells.end());
+
+        StateMask out = 0;
+        size_t i = 0;
+        while (i < grouped_cells.size()) {
+            size_t j = i + 1;
+            while (j < grouped_cells.size() && grouped_cells[j].first == grouped_cells[i].first) {
+                ++j;
+            }
+
+            const int exemplar = grouped_cells[i].second;
+            const Coord pos = cells[exemplar];
+            const int group_size = static_cast<int>(j - i);
+
+            if (dir == LEFT) {
+                const int l = row_seg_left[exemplar];
+                for (int offset = 0; offset < group_size; ++offset) {
+                    out |= state_bit_for(cell_id(pos.r, l + offset));
+                }
+            } else if (dir == RIGHT) {
+                const int rr = row_seg_right[exemplar];
+                for (int offset = 0; offset < group_size; ++offset) {
+                    out |= state_bit_for(cell_id(pos.r, rr - group_size + 1 + offset));
+                }
+            } else if (dir == UP) {
+                const int u = col_seg_up[exemplar];
+                for (int offset = 0; offset < group_size; ++offset) {
+                    out |= state_bit_for(cell_id(u + offset, pos.c));
+                }
+            } else {
+                const int d = col_seg_down[exemplar];
+                for (int offset = 0; offset < group_size; ++offset) {
+                    out |= state_bit_for(cell_id(d - group_size + 1 + offset, pos.c));
+                }
+            }
+
+            i = j;
+        }
+
+        return out;
     }
 
     void build_state_space() {
-        num_states = num_open * (num_open - 1) / 2;
-        state_a.resize(num_states);
-        state_b.resize(num_states);
-        next2.assign(num_states, {0, 0, 0, 0});
+        const uint64_t state_count = binomial_capped(num_open, player_count, MAX_EXACT_STATE_COUNT);
+        if (state_count == 0) return;
+        if (state_count > MAX_EXACT_STATE_COUNT) {
+            throw runtime_error(
+                "State space is too large for the exact solver. Reduce the board size, add walls, or use fewer players."
+            );
+        }
+
+        state_masks.reserve(static_cast<size_t>(state_count));
+        state_index_by_mask.reserve(static_cast<size_t>(state_count * 2));
+        generate_state_masks(0, player_count, 0);
+
+        num_states = static_cast<int>(state_masks.size());
+        next_states.assign(num_states, {0, 0, 0, 0});
         seen.assign(num_states, 0);
         dist.assign(num_states, 0);
         parent.assign(num_states, -1);
         parent_move.assign(num_states, 255);
         queue_arr.assign(num_states, 0);
 
-        int s = 0;
-        for (int a = 0; a < num_open; ++a) {
-            for (int b = a + 1; b < num_open; ++b) {
-                state_a[s] = a;
-                state_b[s] = b;
-                ++s;
-            }
-        }
-
         for (int st = 0; st < num_states; ++st) {
-            const int a = state_a[st];
-            const int b = state_b[st];
-            const Coord p = cells[a];
-            const Coord q = cells[b];
-
-            if (p.c == q.c && col_seg_up[a] == col_seg_up[b] && col_seg_down[a] == col_seg_down[b]) {
-                const int c = p.c;
-                const int u = col_seg_up[a];
-                const int na = cell_id(u, c);
-                const int nb = cell_id(u + 1, c);
-                next2[st][UP] = state_index(na, nb);
-            } else {
-                next2[st][UP] = state_index(up_stop[a], up_stop[b]);
-            }
-
-            if (p.c == q.c && col_seg_up[a] == col_seg_up[b] && col_seg_down[a] == col_seg_down[b]) {
-                const int c = p.c;
-                const int d = col_seg_down[a];
-                const int na = cell_id(d - 1, c);
-                const int nb = cell_id(d, c);
-                next2[st][DOWN] = state_index(na, nb);
-            } else {
-                next2[st][DOWN] = state_index(down_stop[a], down_stop[b]);
-            }
-
-            if (p.r == q.r && row_seg_left[a] == row_seg_left[b] && row_seg_right[a] == row_seg_right[b]) {
-                const int r = p.r;
-                const int l = row_seg_left[a];
-                const int na = cell_id(r, l);
-                const int nb = cell_id(r, l + 1);
-                next2[st][LEFT] = state_index(na, nb);
-            } else {
-                next2[st][LEFT] = state_index(left_stop[a], left_stop[b]);
-            }
-
-            if (p.r == q.r && row_seg_left[a] == row_seg_left[b] && row_seg_right[a] == row_seg_right[b]) {
-                const int r = p.r;
-                const int rr = row_seg_right[a];
-                const int na = cell_id(r, rr - 1);
-                const int nb = cell_id(r, rr);
-                next2[st][RIGHT] = state_index(na, nb);
-            } else {
-                next2[st][RIGHT] = state_index(right_stop[a], right_stop[b]);
+            const StateMask mask = state_masks[st];
+            for (uint8_t d = 0; d < 4; ++d) {
+                const StateMask moved = transition_mask(mask, static_cast<Dir>(d));
+                auto it = state_index_by_mask.find(moved);
+                if (it == state_index_by_mask.end()) {
+                    throw runtime_error("Internal solver error: missing next-state index.");
+                }
+                next_states[st][d] = it->second;
             }
         }
     }
 
     SearchTrace compute_search_trace() {
         SearchTrace out;
-        if (num_open < 2 || num_states == 0) return out;
+        if (num_open < player_count || num_states == 0) return out;
 
         int best_d = -1;
         int best_s = -1;
@@ -242,7 +316,9 @@ struct Solver {
                 fill(seen.begin(), seen.end(), 0);
                 gen = 1;
             }
-            int head = 0, tail = 0;
+
+            int head = 0;
+            int tail = 0;
             seen[src] = gen;
             dist[src] = 0;
             queue_arr[tail++] = src;
@@ -251,33 +327,36 @@ struct Solver {
                 const int u = queue_arr[head++];
                 const uint32_t du = dist[u];
                 if ((int)du > best_d) {
-                    best_d = (int)du;
+                    best_d = static_cast<int>(du);
                     best_s = src;
                     best_t = u;
                 }
-                const auto& nxt = next2[u];
-                int v = nxt[0];
-                if (seen[v] != gen) { seen[v] = gen; dist[v] = du + 1; queue_arr[tail++] = v; }
-                v = nxt[1];
-                if (seen[v] != gen) { seen[v] = gen; dist[v] = du + 1; queue_arr[tail++] = v; }
-                v = nxt[2];
-                if (seen[v] != gen) { seen[v] = gen; dist[v] = du + 1; queue_arr[tail++] = v; }
-                v = nxt[3];
-                if (seen[v] != gen) { seen[v] = gen; dist[v] = du + 1; queue_arr[tail++] = v; }
+
+                const auto& nxt = next_states[u];
+                for (uint8_t d = 0; d < 4; ++d) {
+                    const int v = nxt[d];
+                    if (seen[v] != gen) {
+                        seen[v] = gen;
+                        dist[v] = du + 1;
+                        queue_arr[tail++] = v;
+                    }
+                }
             }
         }
 
         fill(dist.begin(), dist.end(), numeric_limits<uint32_t>::max());
         fill(parent.begin(), parent.end(), -1);
         fill(parent_move.begin(), parent_move.end(), 255);
-        int head = 0, tail = 0;
+
+        int head = 0;
+        int tail = 0;
         dist[best_s] = 0;
         queue_arr[tail++] = best_s;
         while (head < tail) {
             const int u = queue_arr[head++];
             if (u == best_t) break;
             const uint32_t du = dist[u];
-            const auto& nxt = next2[u];
+            const auto& nxt = next_states[u];
             for (uint8_t d = 0; d < 4; ++d) {
                 const int v = nxt[d];
                 if (dist[v] == numeric_limits<uint32_t>::max()) {
@@ -319,12 +398,11 @@ struct Solver {
 
         int cur = trace.best_start_state;
         for (uint8_t dir : trace.move_dirs) {
-            const auto& nxt = next2[cur];
+            const auto& nxt = next_states[cur];
             int valid_nontrivial = 0;
-            valid_nontrivial += (nxt[0] != cur);
-            valid_nontrivial += (nxt[1] != cur);
-            valid_nontrivial += (nxt[2] != cur);
-            valid_nontrivial += (nxt[3] != cur);
+            for (uint8_t d = 0; d < 4; ++d) {
+                valid_nontrivial += (nxt[d] != cur);
+            }
 
             if (options_along_diameter != nullptr) {
                 options_along_diameter->push_back(valid_nontrivial);
@@ -340,7 +418,7 @@ struct Solver {
         ScoreResult out;
         out.num_open_cells = num_open;
         out.num_states = num_states;
-        if (num_open < 2 || num_states == 0) return out;
+        if (num_open < player_count || num_states == 0) return out;
 
         SearchTrace trace = compute_search_trace();
         out.ok = trace.ok;
@@ -358,19 +436,18 @@ struct Solver {
         SolveResult out;
         out.width = W;
         out.height = H;
+        out.players = player_count;
         out.board_lines = board;
         out.num_open_cells = num_open;
         out.num_states = num_states;
-        if (num_open < 2 || num_states == 0) return out;
+        if (num_open < player_count || num_states == 0) return out;
 
         SearchTrace trace = compute_search_trace();
         out.ok = trace.ok;
         out.diameter = trace.diameter;
-        out.best_start_state = trace.best_start_state;
-        out.best_end_state = trace.best_end_state;
+        out.best_start_mask = state_masks[trace.best_start_state];
+        out.best_end_mask = state_masks[trace.best_end_state];
         out.cells = cells;
-        out.state_a = state_a;
-        out.state_b = state_b;
         out.move_sequence.reserve(trace.move_dirs.size());
         for (uint8_t dir : trace.move_dirs) {
             out.move_sequence.push_back(DIR_CHAR[dir]);
@@ -389,22 +466,18 @@ vector<string> render_solution(const SolveResult& r) {
     vector<string> g = r.board_lines;
     if (!r.ok) return g;
 
-    auto mark = [&](int state, char ch) {
-        const int a = r.state_a[state];
-        const int b = r.state_b[state];
-        const Coord p = r.cells[a];
-        const Coord q = r.cells[b];
-        for (Coord z : {p, q}) {
+    auto mark = [&](StateMask state_mask, char ch) {
+        for (const Coord& z : coords_from_state_mask(r.cells, state_mask)) {
             if (ch == 'e') {
-                g[z.r][z.c] = 'e';
+                g[z.r][z.c] = (g[z.r][z.c] == 'a') ? 'b' : 'e';
             } else if (ch == 'a') {
                 g[z.r][z.c] = (g[z.r][z.c] == 'e') ? 'b' : 'a';
             }
         }
     };
 
-    mark(r.best_end_state, 'e');
-    mark(r.best_start_state, 'a');
+    mark(r.best_end_mask, 'e');
+    mark(r.best_start_mask, 'a');
     return g;
 }
 

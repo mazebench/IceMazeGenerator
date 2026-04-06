@@ -121,8 +121,13 @@ ScoreResult score_wall_bits(int W, int H, WallBits wall_bits) {
     return solver.score();
 }
 
-SolveResult solve_wall_bits(int W, int H, WallBits wall_bits) {
-    Solver solver(wall_bits_to_board(W, H, wall_bits));
+ScoreResult score_wall_bits(int W, int H, WallBits wall_bits, int players) {
+    Solver solver(wall_bits_to_board(W, H, wall_bits), players);
+    return solver.score();
+}
+
+SolveResult solve_wall_bits(int W, int H, WallBits wall_bits, int players) {
+    Solver solver(wall_bits_to_board(W, H, wall_bits), players);
     return solver.solve();
 }
 
@@ -184,6 +189,7 @@ struct HillClimbResult {
     uint64_t seed = 0;
     int width = 0;
     int height = 0;
+    int players = 2;
     double wall_prob = 0.0;
     int max_walls = -1;
     int max_changes = 1;
@@ -199,6 +205,7 @@ struct HillClimbResult {
 HillClimbResult run_single_hill_climb(
     int W,
     int H,
+    int players,
     double wall_prob,
     uint64_t seed,
     int max_walls,
@@ -206,9 +213,13 @@ HillClimbResult run_single_hill_climb(
     int max_threads = -1
 ) {
     if (W < 1 || H < 1) throw runtime_error("Width and height must be at least 1.");
+    if (players < 1) throw runtime_error("players must be at least 1.");
     const int total_cells = W * H;
     if (total_cells > MAX_BITBOARD_CELLS) {
         throw runtime_error("Optimized hill-climber supports boards up to 64 cells.");
+    }
+    if (players > total_cells) {
+        throw runtime_error("players must be between 1 and W*H.");
     }
     if (max_walls < -1 || max_walls > total_cells) {
         throw runtime_error("max_walls must be -1 or between 0 and W*H.");
@@ -245,7 +256,7 @@ HillClimbResult run_single_hill_climb(
             }
         }
 
-        ScoreResult e = score_wall_bits(W, H, wall_bits);
+        ScoreResult e = score_wall_bits(W, H, wall_bits, players);
 
         lock_guard<mutex> lock(cache_mutexes[shard_idx]);
         auto [it, inserted] = cache_shards[shard_idx].emplace(wall_bits, e);
@@ -341,10 +352,11 @@ HillClimbResult run_single_hill_climb(
     }
 
     HillClimbResult out;
-    out.best = solve_wall_bits(W, H, current);
+    out.best = solve_wall_bits(W, H, current, players);
     out.seed = seed;
     out.width = W;
     out.height = H;
+    out.players = players;
     out.wall_prob = wall_prob;
     out.max_walls = max_walls;
     out.max_changes = max_changes;
@@ -365,12 +377,35 @@ string path_string(const SolveResult& res) {
     return path;
 }
 
+vector<Coord> state_coords(const SolveResult& res, StateMask mask) {
+    return coords_from_state_mask(res.cells, mask);
+}
+
+void print_coord_list(ostream& os, const vector<Coord>& coords) {
+    os << '[';
+    for (size_t i = 0; i < coords.size(); ++i) {
+        if (i) os << ", ";
+        os << '(' << coords[i].r << ',' << coords[i].c << ')';
+    }
+    os << ']';
+}
+
+void print_coord_list_json(ostream& os, const vector<Coord>& coords) {
+    os << '[';
+    for (size_t i = 0; i < coords.size(); ++i) {
+        if (i) os << ", ";
+        os << '[' << coords[i].r << ", " << coords[i].c << ']';
+    }
+    os << ']';
+}
+
 void print_result(const HillClimbResult& evo) {
     const SolveResult& res = evo.best;
     if (!res.ok) {
         cout << "Diameter: null\n";
         cout << "Open cells: " << res.num_open_cells << "\n";
         cout << "States: " << res.num_states << "\n";
+        cout << "Players: " << evo.players << "\n";
         cout << "Three-plus options within diameter: 0\n";
         cout << "Four options within diameter: 0\n";
         cout << "Max walls: " << evo.max_walls << "\n";
@@ -378,7 +413,7 @@ void print_result(const HillClimbResult& evo) {
         cout << "Max threads: " << evo.max_threads << "\n";
         cout << "Threads used: " << evo.threads_used << "\n";
         cout << "Options along diameter:\n";
-        cout << "No valid two-player states.\n";
+        cout << "No valid states for " << evo.players << " players.\n";
         cout << "Hill-climb accepted moves: " << evo.iterations << "\n";
         cout << "Neighborhoods examined: " << evo.neighborhoods_examined << "\n";
         cout << "Evaluations: " << evo.evaluations
@@ -387,10 +422,8 @@ void print_result(const HillClimbResult& evo) {
         return;
     }
 
-    auto start_a = res.cells[res.state_a[res.best_start_state]];
-    auto start_b = res.cells[res.state_b[res.best_start_state]];
-    auto end_a = res.cells[res.state_a[res.best_end_state]];
-    auto end_b = res.cells[res.state_b[res.best_end_state]];
+    const auto start_coords = state_coords(res, res.best_start_mask);
+    const auto end_coords = state_coords(res, res.best_end_mask);
     auto rendered = render_solution(res);
 
     cout << "Three-plus options within diameter: " << res.three_plus_options_within_diameter << "\n";
@@ -398,12 +431,17 @@ void print_result(const HillClimbResult& evo) {
     cout << "Diameter: " << res.diameter << "\n";
     cout << "Open cells: " << res.num_open_cells << "\n";
     cout << "States: " << res.num_states << "\n";
+    cout << "Players: " << evo.players << "\n";
     cout << "Max walls: " << evo.max_walls << "\n";
     cout << "Max changes per hill-climb step: " << evo.max_changes << "\n";
     cout << "Max threads: " << evo.max_threads << "\n";
     cout << "Threads used: " << evo.threads_used << "\n";
-    cout << "Start: (" << start_a.r << "," << start_a.c << ") and (" << start_b.r << "," << start_b.c << ")\n";
-    cout << "End:   (" << end_a.r << "," << end_a.c << ") and (" << end_b.r << "," << end_b.c << ")\n";
+    cout << "Start: ";
+    print_coord_list(cout, start_coords);
+    cout << "\n";
+    cout << "End:   ";
+    print_coord_list(cout, end_coords);
+    cout << "\n";
     cout << "One shortest diameter path (" << res.move_sequence.size() << " moves): " << path_string(res) << "\n";
     cout << "Options along diameter:";
     for (int x : res.options_along_diameter) cout << ' ' << x;
@@ -424,6 +462,7 @@ void print_result_json(const HillClimbResult& evo) {
     cout << "  \"seed\": " << evo.seed << ",\n";
     cout << "  \"width\": " << evo.width << ",\n";
     cout << "  \"height\": " << evo.height << ",\n";
+    cout << "  \"players\": " << evo.players << ",\n";
     cout << "  \"wall_probability\": " << fixed << setprecision(6) << evo.wall_prob << ",\n";
     cout << "  \"max_walls\": " << evo.max_walls << ",\n";
     cout << "  \"max_changes\": " << evo.max_changes << ",\n";
@@ -462,10 +501,8 @@ void print_result_json(const HillClimbResult& evo) {
         return;
     }
 
-    auto start_a = res.cells[res.state_a[res.best_start_state]];
-    auto start_b = res.cells[res.state_b[res.best_start_state]];
-    auto end_a = res.cells[res.state_a[res.best_end_state]];
-    auto end_b = res.cells[res.state_b[res.best_end_state]];
+    const auto start_coords = state_coords(res, res.best_start_mask);
+    const auto end_coords = state_coords(res, res.best_end_mask);
     string path = path_string(res);
     auto rendered = render_solution(res);
 
@@ -480,8 +517,12 @@ void print_result_json(const HillClimbResult& evo) {
     cout << "  \"diameter\": " << res.diameter << ",\n";
     cout << "  \"open_cells\": " << res.num_open_cells << ",\n";
     cout << "  \"states\": " << res.num_states << ",\n";
-    cout << "  \"start\": [[" << start_a.r << ", " << start_a.c << "], [" << start_b.r << ", " << start_b.c << "]],\n";
-    cout << "  \"end\": [[" << end_a.r << ", " << end_a.c << "], [" << end_b.r << ", " << end_b.c << "]],\n";
+    cout << "  \"start\": ";
+    print_coord_list_json(cout, start_coords);
+    cout << ",\n";
+    cout << "  \"end\": ";
+    print_coord_list_json(cout, end_coords);
+    cout << ",\n";
     cout << "  \"path\": \"" << json_escape(path) << "\",\n";
     cout << "  \"annotated_board\": [\n";
     for (size_t i = 0; i < rendered.size(); ++i) {
@@ -500,8 +541,8 @@ void print_result_json(const HillClimbResult& evo) {
 
 void usage(const char* argv0) {
     cerr << "Usage:\n"
-         << "  " << argv0 << " run W H wall_prob seed max_walls max_changes [max_threads]\n"
-         << "  " << argv0 << " run_json W H wall_prob seed max_walls max_changes [max_threads]\n";
+         << "  " << argv0 << " run W H wall_prob seed max_walls max_changes [max_threads] [players]\n"
+         << "  " << argv0 << " run_json W H wall_prob seed max_walls max_changes [max_threads] [players]\n";
 }
 
 }  // namespace ice_evo
@@ -520,9 +561,10 @@ int main(int argc, char** argv) {
             int max_walls = stoi(argv[6]);
             int max_changes = stoi(argv[7]);
             int max_threads = (argc >= 9) ? stoi(argv[8]) : -1;
+            int players = (argc >= 10) ? stoi(argv[9]) : 2;
 
             HillClimbResult evo = run_single_hill_climb(
-                W, H, wall_prob, seed, max_walls, max_changes, max_threads
+                W, H, players, wall_prob, seed, max_walls, max_changes, max_threads
             );
             print_result(evo);
             return 0;
@@ -536,9 +578,10 @@ int main(int argc, char** argv) {
             int max_walls = stoi(argv[6]);
             int max_changes = stoi(argv[7]);
             int max_threads = (argc >= 9) ? stoi(argv[8]) : -1;
+            int players = (argc >= 10) ? stoi(argv[9]) : 2;
 
             HillClimbResult evo = run_single_hill_climb(
-                W, H, wall_prob, seed, max_walls, max_changes, max_threads
+                W, H, players, wall_prob, seed, max_walls, max_changes, max_threads
             );
             print_result_json(evo);
             return 0;
