@@ -151,11 +151,11 @@ def prepare_upload_payload(maze_json: dict[str, Any]) -> dict[str, Any]:
     prepared["players"] = players
     prepared["walls"] = walls
     prepared["difficulty"] = difficulty
-    prepared["maze"] = {
-        "width": width,
-        "height": height,
-        "layout": layout,
-    }
+    # prepared["maze"] = {
+    #     "width": width,
+    #     "height": height,
+    #     "layout": layout,
+    # }
     return prepared
 
 
