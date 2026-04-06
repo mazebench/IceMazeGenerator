@@ -153,6 +153,24 @@ def prepare_upload_payload(maze_json: dict[str, Any]) -> dict[str, Any]:
     prepared["height"] = height
     prepared["walls"] = walls
     prepared["difficulty"] = difficulty
+
+    prepared = {
+        "game_id": prepared["game_id"],
+        "width": prepared["width"],
+        "height": prepared["height"],
+        "players": prepared["players"],
+        "diameter": prepared["diameter"],
+        "difficulty": prepared["difficulty"],
+        "walls": prepared["walls"],
+        "open_cells": prepared["open_cells"],
+        "states": prepared["states"],
+        "start": prepared["start"],
+        "end": prepared["end"],
+        "path": prepared["path"],
+        "annotated_board": prepared["annotated_board"],
+        "date": prepared["date"]
+    }
+
     # prepared["maze"] = {
     #     "width": width,
     #     "height": height,
