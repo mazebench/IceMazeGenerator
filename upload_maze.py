@@ -189,7 +189,7 @@ def file_exists(path: str) -> bool:
 
 def upload_new_json(path: str, data: dict, commit_message: str) -> dict:
     url = f"{API_ROOT}/{path}"
-    content_bytes = json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    content_bytes = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     encoded = base64.b64encode(content_bytes).decode("ascii")
 
     payload = {
