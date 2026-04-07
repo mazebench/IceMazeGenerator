@@ -116,6 +116,28 @@ WallBits random_wall_bits(int total_cells, double wall_prob, int max_walls, XorS
     return wall_bits;
 }
 
+WallBits board_to_wall_bits(int W, int H, const vector<string>& board) {
+    if (static_cast<int>(board.size()) != H) {
+        throw runtime_error("Board height does not match the provided dimensions.");
+    }
+
+    WallBits wall_bits = 0;
+    for (int r = 0; r < H; ++r) {
+        if (static_cast<int>(board[r].size()) != W) {
+            throw runtime_error("Board width does not match the provided dimensions.");
+        }
+        for (int c = 0; c < W; ++c) {
+            const char ch = board[r][c];
+            if (ch == '#') {
+                wall_bits |= bit_for(r * W + c);
+            } else if (ch != '.') {
+                throw runtime_error("Board rows may only contain '.' and '#'.");
+            }
+        }
+    }
+    return wall_bits;
+}
+
 ScoreResult score_wall_bits(int W, int H, WallBits wall_bits) {
     Solver solver(wall_bits_to_board(W, H, wall_bits));
     return solver.score();
@@ -202,12 +224,13 @@ struct HillClimbResult {
     int neighborhoods_examined = 0;
 };
 
-HillClimbResult run_single_hill_climb(
+HillClimbResult run_single_hill_climb_with_initial_bits(
     int W,
     int H,
     int players,
     double wall_prob,
     uint64_t seed,
+    WallBits initial_wall_bits,
     int max_walls,
     int max_changes,
     int max_threads = -1
@@ -230,8 +253,10 @@ HillClimbResult run_single_hill_climb(
     if (max_threads == 0 || max_threads < -1) {
         throw runtime_error("max_threads must be -1 or at least 1.");
     }
+    if (max_walls >= 0 && count_walls(initial_wall_bits) > max_walls) {
+        throw runtime_error("Initial board exceeds max_walls.");
+    }
 
-    XorShift64 rng(seed);
     static constexpr size_t CACHE_SHARDS = 64;
     array<unordered_map<WallBits, ScoreResult>, CACHE_SHARDS> cache_shards;
     array<mutex, CACHE_SHARDS> cache_mutexes;
@@ -273,7 +298,7 @@ HillClimbResult run_single_hill_climb(
     const size_t requested_threads = (max_threads == -1) ? hw_threads : static_cast<size_t>(max_threads);
     const size_t thread_count = min<size_t>(max<size_t>(1, requested_threads), toggle_candidates.size());
 
-    WallBits current = random_wall_bits(total_cells, wall_prob, max_walls, rng);
+    WallBits current = initial_wall_bits;
     int current_wall_count = count_walls(current);
     ScoreResult current_eval = get_eval(current);
 
@@ -368,6 +393,59 @@ HillClimbResult run_single_hill_climb(
     out.iterations = total_iterations;
     out.neighborhoods_examined = total_neighborhoods_examined;
     return out;
+}
+
+HillClimbResult run_single_hill_climb(
+    int W,
+    int H,
+    int players,
+    double wall_prob,
+    uint64_t seed,
+    int max_walls,
+    int max_changes,
+    int max_threads = -1
+) {
+    const int total_cells = W * H;
+    XorShift64 rng(seed);
+    const WallBits initial_wall_bits = random_wall_bits(total_cells, wall_prob, max_walls, rng);
+    return run_single_hill_climb_with_initial_bits(
+        W,
+        H,
+        players,
+        wall_prob,
+        seed,
+        initial_wall_bits,
+        max_walls,
+        max_changes,
+        max_threads
+    );
+}
+
+HillClimbResult run_single_hill_climb_from_board(
+    const vector<string>& board,
+    int players,
+    int max_walls,
+    int max_changes,
+    int max_threads = -1
+) {
+    if (board.empty()) {
+        throw runtime_error("Board input is empty.");
+    }
+
+    const int H = static_cast<int>(board.size());
+    const int W = static_cast<int>(board.front().size());
+    const WallBits initial_wall_bits = board_to_wall_bits(W, H, board);
+    return run_single_hill_climb_with_initial_bits(
+        W,
+        H,
+        players,
+        0.0,
+        0,
+        initial_wall_bits,
+        max_walls,
+        max_changes,
+        max_threads
+    );
 }
 
 string path_string(const SolveResult& res) {
@@ -542,7 +620,26 @@ void print_result_json(const HillClimbResult& evo) {
 void usage(const char* argv0) {
     cerr << "Usage:\n"
          << "  " << argv0 << " run W H wall_prob seed max_walls max_changes [max_threads] [players]\n"
-         << "  " << argv0 << " run_json W H wall_prob seed max_walls max_changes [max_threads] [players]\n";
+         << "  " << argv0 << " run_json W H wall_prob seed max_walls max_changes [max_threads] [players]\n"
+         << "  " << argv0 << " run_board_json max_changes [max_threads] [players] [max_walls]\n";
+}
+
+vector<string> read_board_lines_from_stdin() {
+    vector<string> board;
+    string line;
+    while (getline(cin, line)) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.empty()) {
+            throw runtime_error("Board input contains an empty row.");
+        }
+        board.push_back(line);
+    }
+    if (board.empty()) {
+        throw runtime_error("Board input is empty.");
+    }
+    return board;
 }
 
 }  // namespace ice_evo
@@ -582,6 +679,24 @@ int main(int argc, char** argv) {
 
             HillClimbResult evo = run_single_hill_climb(
                 W, H, players, wall_prob, seed, max_walls, max_changes, max_threads
+            );
+            print_result_json(evo);
+            return 0;
+        }
+
+        if (argc >= 3 && string(argv[1]) == "run_board_json") {
+            int max_changes = stoi(argv[2]);
+            int max_threads = (argc >= 4) ? stoi(argv[3]) : -1;
+            int players = (argc >= 5) ? stoi(argv[4]) : 2;
+            int max_walls = (argc >= 6) ? stoi(argv[5]) : -1;
+
+            vector<string> board = read_board_lines_from_stdin();
+            HillClimbResult evo = run_single_hill_climb_from_board(
+                board,
+                players,
+                max_walls,
+                max_changes,
+                max_threads
             );
             print_result_json(evo);
             return 0;

@@ -116,6 +116,67 @@ def run_one(
     return add_difficulty_metrics(result)
 
 
+def _normalize_board_lines(board_lines: list[str]) -> list[str]:
+    if not board_lines:
+        raise SystemExit("Board must contain at least one row.")
+
+    width = len(board_lines[0])
+    if width == 0:
+        raise SystemExit("Board rows must be non-empty.")
+
+    normalized: list[str] = []
+    for row in board_lines:
+        if len(row) != width:
+            raise SystemExit("Board rows do not all have the same length.")
+        normalized.append("".join("#" if ch == "#" else "." for ch in row))
+
+    return normalized
+
+
+def run_one_from_board(
+    binary: Path,
+    board_lines: list[str],
+    players: int,
+    max_walls: int,
+    max_changes: int,
+    max_threads: int,
+) -> dict[str, Any]:
+    normalized_board = _normalize_board_lines(board_lines)
+    cmd = [
+        str(binary.resolve()),
+        "run_board_json",
+        str(max_changes),
+        str(max_threads),
+        str(players),
+        str(max_walls),
+    ]
+
+    proc = subprocess.run(
+        cmd,
+        check=True,
+        capture_output=True,
+        text=True,
+        input="\n".join(normalized_board),
+    )
+
+    try:
+        result = json.loads(proc.stdout)
+    except json.JSONDecodeError as e:
+        print(proc.stdout)
+        print(proc.stderr, file=sys.stderr)
+        raise SystemExit(f"Optimizer returned invalid JSON: {e}")
+
+    result["date"] = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    result["width"] = len(normalized_board[0])
+    result["height"] = len(normalized_board)
+    result["players"] = players
+    result["max_walls"] = max_walls
+    result["max_changes"] = max_changes
+    result["max_threads"] = max_threads
+    result["seed"] = 0
+    return add_difficulty_metrics(result)
+
+
 def run_hillclimb_series(
     count: Optional[int] = SERIES,
     players: int = PLAYERS,

@@ -1,9 +1,32 @@
 import base64
 import json
 import os
+from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    def load_dotenv() -> bool:
+        candidates = [
+            Path.cwd() / ".env",
+            Path(__file__).resolve().parent / ".env",
+        ]
+        loaded = False
+        for candidate in candidates:
+            if not candidate.exists():
+                continue
+
+            for raw_line in candidate.read_text().splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                key = key.strip()
+                value = value.strip().strip('"').strip("'")
+                os.environ.setdefault(key, value)
+                loaded = True
+        return loaded
 
 from worker.board_symmetry import all_symmetries
 
