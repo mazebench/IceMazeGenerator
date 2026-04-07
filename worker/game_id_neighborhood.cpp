@@ -1,5 +1,7 @@
 #include <cstdint>
+#include <iomanip>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -139,10 +141,93 @@ void emit_neighborhood_json(int W, int H, WallBits wall_bits, int players, int b
     cout << "}\n";
 }
 
+uint64_t combination_count(int n, int k) {
+    if (k < 0 || k > n) {
+        return 0;
+    }
+    k = min(k, n - k);
+    __int128 value = 1;
+    for (int i = 1; i <= k; ++i) {
+        value = (value * (n - k + i)) / i;
+    }
+    return static_cast<uint64_t>(value);
+}
+
+void print_progress_bar(uint64_t processed, uint64_t total) {
+    static constexpr int BAR_WIDTH = 32;
+    const double fraction = total == 0 ? 1.0 : static_cast<double>(processed) / static_cast<double>(total);
+    const int filled = static_cast<int>(fraction * BAR_WIDTH);
+
+    cerr << '\r' << '[';
+    for (int i = 0; i < BAR_WIDTH; ++i) {
+        cerr << (i < filled ? '=' : ' ');
+    }
+    cerr << "] "
+         << setw(6) << fixed << setprecision(2) << (fraction * 100.0) << "% "
+         << '(' << processed << '/' << total << ')';
+    cerr.flush();
+}
+
+void emit_combo_buckets_json(int W, int H, int wall_count, int min_difficulty, int players) {
+    if (min_difficulty < 0) {
+        throw runtime_error("min_difficulty must be non-negative.");
+    }
+
+    const int total_cells = W * H;
+    const uint64_t total_combos = combination_count(total_cells, wall_count);
+    map<int, vector<WallBits>, greater<int>> buckets;
+    uint64_t processed = 0;
+
+    print_progress_bar(0, total_combos);
+
+    for_each_toggle_mask(total_cells, wall_count, [&](WallBits wall_bits) {
+        const ScoreResult score = score_wall_bits(W, H, wall_bits, players);
+        const int difficulty = difficulty_from_score(score);
+        if (difficulty >= min_difficulty) {
+            buckets[difficulty].push_back(wall_bits);
+        }
+
+        ++processed;
+        if (processed == total_combos || processed % 8192 == 0) {
+            print_progress_bar(processed, total_combos);
+        }
+    });
+
+    cerr << '\n';
+
+    cout << "{\n";
+    bool first_bucket = true;
+    for (const auto& [difficulty, game_ids] : buckets) {
+        if (!first_bucket) {
+            cout << ",\n";
+        }
+        first_bucket = false;
+
+        cout << "  \"" << difficulty << "\": [";
+        for (size_t i = 0; i < game_ids.size(); ++i) {
+            if (i == 0) {
+                cout << '\n';
+            } else {
+                cout << ",\n";
+            }
+            cout << "    " << game_ids[i];
+        }
+        if (!game_ids.empty()) {
+            cout << '\n' << "  ";
+        }
+        cout << "]";
+    }
+    if (!buckets.empty()) {
+        cout << '\n';
+    }
+    cout << "}\n";
+}
+
 void usage(const char* argv0) {
     cerr << "Usage:\n"
          << "  " << argv0 << " score_json W H game_id [players]\n"
-         << "  " << argv0 << " neighborhood_json W H game_id bit_changes [players]\n";
+         << "  " << argv0 << " neighborhood_json W H game_id bit_changes [players]\n"
+         << "  " << argv0 << " combo_buckets_json W H wall_count min_difficulty [players]\n";
 }
 
 }  // namespace ice_evo
@@ -175,6 +260,18 @@ int main(int argc, char** argv) {
             validate_inputs(W, H, players, bit_changes);
             validate_wall_bits(W, H, wall_bits);
             emit_neighborhood_json(W, H, wall_bits, players, bit_changes);
+            return 0;
+        }
+
+        if (argc >= 6 && string(argv[1]) == "combo_buckets_json") {
+            const int W = stoi(argv[2]);
+            const int H = stoi(argv[3]);
+            const int wall_count = stoi(argv[4]);
+            const int min_difficulty = stoi(argv[5]);
+            const int players = (argc >= 7) ? stoi(argv[6]) : 2;
+
+            validate_inputs(W, H, players, wall_count);
+            emit_combo_buckets_json(W, H, wall_count, min_difficulty, players);
             return 0;
         }
 
