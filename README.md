@@ -1,10 +1,8 @@
 # Ice Maze Generator
 
-This repository generates candidate ice-maze puzzle boards, scores them with a native hill-climbing optimizer, deduplicates them by board symmetry, and optionally uploads qualifying results into the [`mazebench/PuzzleDatabase`](https://github.com/mazebench/PuzzleDatabase) repository.
+This repo generates candidate ice-maze puzzle boards, scores them with a native hill-climbing optimizer, deduplicates them by board symmetry, and optionally uploads qualifying results into the [`mazebench/PuzzleDatabase`](https://github.com/mazebench/PuzzleDatabase) repository.
 
 The algorithm scores a board by building the full state graph for two moving pieces, finding a longest shortest path (the graph diameter), and measuring how many steps along that path have 3 or more choices. The hill-climber then starts from a random board and toggles walls to improve that score. I find that I can quickly generate very complex puzzles containing 40+ decisions within a small 8x8 box. The more decisions a solution contains the more planning is required.
-
-This repo is a local worker for a larger maze dataset pipeline.
 
 ## Requirements
 
