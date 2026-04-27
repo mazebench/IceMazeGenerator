@@ -46,6 +46,12 @@ Run only the queue uploader against previously generated files:
 python3 main.py --mode upload-queue
 ```
 
+Upload a large backlog of queued files in batch commits:
+
+```bash
+python3 main.py --mode upload-queue-batch --upload-batch-size 1000
+```
+
 Useful tuning flags:
 
 - `--players`: number of synchronized players to solve for
@@ -55,6 +61,7 @@ Useful tuning flags:
 - `--max-changes`: hill-climb neighborhood size
 - `--max-threads`: thread count for neighborhood evaluation
 - `--min-result`: minimum difficulty required before a result is queued
+- `--upload-batch-size`: number of queued results per commit in `upload-queue-batch` mode
 
 See all options with:
 

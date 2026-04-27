@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import base64
 import json
 import os
@@ -40,6 +42,7 @@ REPO = "PuzzleDatabase"
 BRANCH = "main"
 _DEBUG = False
 API_ROOT = f"https://api.github.com/repos/{OWNER}/{REPO}/contents"
+GIT_API_ROOT = f"https://api.github.com/repos/{OWNER}/{REPO}/git"
 
 session = None
 
@@ -77,6 +80,111 @@ def check_repo_access():
     debugging(resp.text[:500])
     if resp.status_code != 200:
         raise RuntimeError(f"Cannot access repo {OWNER}/{REPO}: {resp.status_code} {resp.text}")
+
+
+def get_git_commit(commit_sha: str) -> dict[str, Any]:
+    url = f"{GIT_API_ROOT}/commits/{commit_sha}"
+    resp = get_session().get(url, timeout=30)
+    if resp.status_code != 200:
+        raise RuntimeError(f"Cannot read commit {commit_sha}: {resp.status_code} {resp.text}")
+    return resp.json()
+
+
+def get_branch_head_and_tree() -> tuple[str, str]:
+    url = f"{GIT_API_ROOT}/ref/heads/{BRANCH}"
+    resp = get_session().get(url, timeout=30)
+    if resp.status_code != 200:
+        raise RuntimeError(f"Cannot read branch ref {BRANCH}: {resp.status_code} {resp.text}")
+
+    head_sha = resp.json()["object"]["sha"]
+    commit = get_git_commit(head_sha)
+    return head_sha, commit["tree"]["sha"]
+
+
+def get_git_tree(tree_sha: str, recursive: bool = False) -> dict[str, Any]:
+    url = f"{GIT_API_ROOT}/trees/{tree_sha}"
+    params = {"recursive": "1"} if recursive else None
+    resp = get_session().get(url, params=params, timeout=60)
+    if resp.status_code != 200:
+        raise RuntimeError(f"Cannot read tree {tree_sha}: {resp.status_code} {resp.text}")
+    return resp.json()
+
+
+def resolve_tree_path(root_tree_sha: str, path_parts: list[str]) -> str | None:
+    tree_sha = root_tree_sha
+    for part in path_parts:
+        tree = get_git_tree(tree_sha)
+        entry = next(
+            (
+                item
+                for item in tree.get("tree", [])
+                if item.get("path") == part and item.get("type") == "tree"
+            ),
+            None,
+        )
+        if entry is None:
+            return None
+        tree_sha = entry["sha"]
+    return tree_sha
+
+
+def walk_git_tree_json_paths(tree_sha: str) -> set[str]:
+    paths: set[str] = set()
+    pending = [(tree_sha, "")]
+    while pending:
+        current_tree_sha, prefix = pending.pop()
+        tree = get_git_tree(current_tree_sha)
+        for entry in tree.get("tree", []):
+            entry_path = str(entry.get("path", ""))
+            if prefix:
+                entry_path = f"{prefix}/{entry_path}"
+
+            if entry.get("type") == "tree":
+                pending.append((entry["sha"], entry_path))
+            elif entry.get("type") == "blob" and entry_path.endswith(".json"):
+                paths.add(entry_path)
+
+    return paths
+
+
+def list_remote_ice_maze_paths() -> set[str]:
+    _, root_tree_sha = get_branch_head_and_tree()
+    ice_maze_tree_sha = resolve_tree_path(root_tree_sha, ["games", "ice_maze"])
+    if ice_maze_tree_sha is None:
+        return set()
+
+    tree = get_git_tree(ice_maze_tree_sha, recursive=True)
+    if tree.get("truncated"):
+        paths = walk_git_tree_json_paths(ice_maze_tree_sha)
+    else:
+        paths = {
+            entry["path"]
+            for entry in tree.get("tree", [])
+            if entry.get("type") == "blob" and str(entry.get("path", "")).endswith(".json")
+        }
+
+    return {
+        f"games/ice_maze/{path}"
+        for path in paths
+    }
+
+
+def game_key_from_ice_maze_path(path: str) -> str | None:
+    parts = Path(path).parts
+    if len(parts) < 7 or parts[0] != "games" or parts[1] != "ice_maze":
+        return None
+    return f"{parts[2]}/{parts[3]}/{Path(path).stem}"
+
+
+def list_remote_ice_maze_index() -> tuple[set[str], set[str]]:
+    paths = list_remote_ice_maze_paths()
+    game_keys: set[str] = set()
+    for path in paths:
+        game_key = game_key_from_ice_maze_path(path)
+        if game_key is not None:
+            game_keys.add(game_key)
+    return paths, game_keys
+
 
 def normalize_layout_rows(layout: list[str]) -> list[str]:
     if not layout:
@@ -251,6 +359,71 @@ def upload_new_json(path: str, data: dict, commit_message: str) -> dict:
         return resp.json()
 
     raise RuntimeError(f"Upload failed: {resp.status_code} {resp.text}")
+
+
+def upload_json_batch(entries: list[tuple[str, dict[str, Any]]], commit_message: str) -> tuple[str, list[str]]:
+    if not entries:
+        raise ValueError("Batch must contain at least one JSON file.")
+
+    paths = [path for path, _ in entries]
+    if len(paths) != len(set(paths)):
+        raise ValueError("Batch contains duplicate upload paths.")
+
+    head_sha, base_tree_sha = get_branch_head_and_tree()
+    tree_entries = []
+    for path, data in entries:
+        content = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+        tree_entries.append({
+            "path": path,
+            "mode": "100644",
+            "type": "blob",
+            "content": content,
+        })
+
+    tree_resp = get_session().post(
+        f"{GIT_API_ROOT}/trees",
+        json={
+            "base_tree": base_tree_sha,
+            "tree": tree_entries,
+        },
+        timeout=60,
+    )
+    debugging("DEBUG batch tree status:", tree_resp.status_code)
+    debugging("DEBUG batch tree body:", tree_resp.text[:1000])
+    if tree_resp.status_code != 201:
+        raise RuntimeError(f"Batch tree creation failed: {tree_resp.status_code} {tree_resp.text}")
+
+    tree_sha = tree_resp.json()["sha"]
+    commit_resp = get_session().post(
+        f"{GIT_API_ROOT}/commits",
+        json={
+            "message": commit_message,
+            "tree": tree_sha,
+            "parents": [head_sha],
+        },
+        timeout=60,
+    )
+    debugging("DEBUG batch commit status:", commit_resp.status_code)
+    debugging("DEBUG batch commit body:", commit_resp.text[:1000])
+    if commit_resp.status_code != 201:
+        raise RuntimeError(f"Batch commit creation failed: {commit_resp.status_code} {commit_resp.text}")
+
+    commit_sha = commit_resp.json()["sha"]
+    ref_resp = get_session().patch(
+        f"{GIT_API_ROOT}/refs/heads/{BRANCH}",
+        json={
+            "sha": commit_sha,
+            "force": False,
+        },
+        timeout=30,
+    )
+    debugging("DEBUG batch ref status:", ref_resp.status_code)
+    debugging("DEBUG batch ref body:", ref_resp.text[:1000])
+    if ref_resp.status_code != 200:
+        raise RuntimeError(f"Batch branch update failed: {ref_resp.status_code} {ref_resp.text}")
+
+    return commit_sha, paths
+
 
 def upload_maze_with_retry(maze_json: dict, max_attempts: int = 20) -> tuple[str, str]:
     maze_with_id = prepare_upload_payload(maze_json)

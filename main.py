@@ -10,6 +10,7 @@ from unchecked_results import (
     DEFAULT_INVALID_UNCHECKED_RESULTS_DIR,
     DEFAULT_UNCHECKED_RESULTS_DIR,
     enqueue_unchecked_maze,
+    upload_queue_batches,
     upload_queue_loop,
 )
 from worker.run_hillclimb import (
@@ -73,9 +74,9 @@ def main() -> None:
     )
     parser.add_argument(
         "--mode",
-        choices=("both", "generate", "upload-queue"),
+        choices=("both", "generate", "upload-queue", "upload-queue-batch"),
         default="both",
-        help="Run the generator, the queue uploader, or both together.",
+        help="Run the generator, the queue uploader, batch queue uploader, or both together.",
     )
     parser.add_argument(
         "--count",
@@ -149,6 +150,12 @@ def main() -> None:
         default=1.0,
         help="How long the uploader waits before checking the queue again when idle.",
     )
+    parser.add_argument(
+        "--upload-batch-size",
+        type=int,
+        default=1000,
+        help="Number of queued JSON files to upload per batch commit in upload-queue-batch mode.",
+    )
     args = parser.parse_args()
 
     if args.count is not None and args.count < 1:
@@ -157,6 +164,8 @@ def main() -> None:
         raise SystemExit("--players must be at least 1.")
     if args.upload_poll_seconds <= 0:
         raise SystemExit("--upload-poll-seconds must be greater than 0.")
+    if args.upload_batch_size < 1:
+        raise SystemExit("--upload-batch-size must be at least 1.")
 
     if args.mode == "upload-queue":
         try:
@@ -167,6 +176,27 @@ def main() -> None:
             )
         except KeyboardInterrupt:
             print("\nStopped uploader loop.")
+        return
+
+    if args.mode == "upload-queue-batch":
+        try:
+            stats = upload_queue_batches(
+                unchecked_results_dir=args.unchecked_dir,
+                invalid_unchecked_results_dir=args.invalid_unchecked_dir,
+                batch_size=args.upload_batch_size,
+            )
+        except KeyboardInterrupt:
+            print("\nStopped batch uploader.")
+            return
+
+        print("\nBatch upload summary")
+        print(f"Scanned: {stats['scanned']}")
+        print(f"Uploaded: {stats['uploaded']}")
+        print(f"Batch commits: {stats['batches']}")
+        print(f"Remote duplicates removed: {stats['duplicate']}")
+        print(f"Local duplicates removed: {stats['local_duplicate']}")
+        print(f"Invalid queue files: {stats['invalid']}")
+        print(f"Queued for retry: {stats['retry']}")
         return
 
     generated = 0
