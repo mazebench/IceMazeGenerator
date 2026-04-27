@@ -1,0 +1,13 @@
+{
+  "count": 1000,
+  "players": 1,
+  "width": 14,
+  "height": 14,
+  "wall_probability": 0.1,
+  "max_walls": -1,
+  "max_changes": 1,
+  "max_iterations": null,
+  "toggle_candidates_per_neighborhood": 196,
+  "seed": null,
+  "local_only": true
+}
