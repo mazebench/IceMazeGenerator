@@ -2,3 +2,4 @@
 venv
 unchecked_results/
 unchecked_results_invalid/
+local_hillclimb_results/

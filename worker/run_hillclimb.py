@@ -18,7 +18,7 @@ except ImportError:
     from results_storage import append_result_by_generated_diameter
 
 MIN_RESULT = 35
-PLAYERS = 2
+PLAYERS = 1
 WIDTH, HEIGHT = 8, 8
 MAX_WALLS = -1
 SERIES = 1_000_000

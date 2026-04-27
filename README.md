@@ -71,3 +71,13 @@ Example:
 ```bash
 python3 worker/run_hillclimb.py --count 10 --players 2 --width 8 --height 8
 ```
+
+## Local 14x14 One-Player Tests
+
+The native C++ hill-climber uses a 64-cell bitboard, so it cannot run 14x14 boards directly. For local-only one-player 14x14 experiments, use the dedicated Python runner:
+
+```bash
+python3 local_14x14_hillclimb.py --count 50
+```
+
+By default, this saves only puzzles whose final start and end are both on the edge of the grid. It writes qualifying runs under `local_hillclimb_results/` and does not queue or upload anything. Use `--allow-interior-endpoints` if you want to save every run instead.
